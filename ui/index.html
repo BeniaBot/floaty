@@ -854,7 +854,7 @@ dialog[open] { display: flex; flex-direction: column; animation: pop .16s ease-o
     <section class="dlg-section">
       <h3>הפעלה</h3>
       <label class="check"><input type="checkbox" id="setAutoStart"><span class="box"></span><span>להפעיל עם Windows<small>השכבות יופיעו מיד אחרי הכניסה למחשב, בלי לפתוח את החלון.</small></span></label>
-      <label class="check"><input type="checkbox" id="setTrayIcon"><span class="box"></span><span>להציג סמל ליד השעון<small>ממנו פותחים את החלון ומסתירים את השכבות.</small></span></label>
+      <label class="check"><input type="checkbox" id="setTrayIcon"><span class="box"></span><span>להציג סמל ליד השעון<small>ממנו פותחים את החלון ומסתירים את השכבות. גם בלי הסמל, הפעלה נוספת של Floaty פותחת את החלון.</small></span></label>
       <label class="check"><input type="checkbox" id="setTray"><span class="box"></span><span>סגירת החלון משאירה את השכבות על המסך<small>אחרת, סגירת החלון יוצאת מהתוכנה.</small></span></label>
     </section>
     <section class="dlg-section">
@@ -1686,9 +1686,6 @@ function applySettings() {
   $("setTray").checked = s.minimizeToTray;
   $("setTrayIcon").checked = s.showTrayIcon;
   $("setAutoUpdate").checked = s.autoUpdate;
-  // בלי סמל במגש, סגירת החלון חייבת לצאת — אחרת אין דרך לחזור אליו.
-  $("setTray").disabled = !s.showTrayIcon;
-  $("setTray").closest(".check").style.opacity = s.showTrayIcon ? "" : ".5";
   const hint = (key, busy, what) => busy
     ? `<span class="hotkey-busy"><kbd>${esc(key)}</kbd> תפוס על ידי תוכנה אחרת</span>`
     : `<kbd>${esc(key)}</kbd> ${what}`;

@@ -289,9 +289,10 @@ bool App::Start(bool startMinimized, bool afterUpdate) {
             // Positioning is driven from this window; left on, the layer would
             // stay a grabbable, click-blocking box with nothing to end it.
             if (positionIndex_ >= 0) SetPositionMode(positionIndex_, false);
-            // Closing the window keeps the overlays running, unless there is no
-            // tray icon to get back in through.
-            if (settings_.minimizeToTray && settings_.showTrayIcon)
+            // Closing the window keeps the overlays running. Without a tray
+            // icon the way back in is starting Floaty again: the second copy
+            // hands over to this one, which shows its window.
+            if (settings_.minimizeToTray)
                 manager_->Hide();
             else
                 RequestQuit();
