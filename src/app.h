@@ -38,6 +38,8 @@ private:
     void SyncOverlay(int index);
     void OnTimerChanged(int index, const Layer& timer, bool save);
     void SetAllHidden(bool hidden);
+    // Applies "hide all" and the next-layer key's single layer to every overlay.
+    void ApplyHidden();
     void SetPositionMode(int index, bool on);
     void CancelPositionMode();
     void RemapPositionIndex(int index);
@@ -47,7 +49,8 @@ private:
     void RemoveTrayIcon();
     void UpdateTrayIcon();
     void ShowTrayMenu();
-    void RegisterHotkey();
+    void RegisterHotkey(bool announce = true);
+    void TrayBalloon(const std::wstring& title, const std::wstring& text);
     void SetHotkey(bool cycle, unsigned mods, unsigned vk);
     void ShowNextLayer();
 
@@ -88,6 +91,10 @@ private:
     Layer positionBackup_;          // the positioned layer before it was moved
     bool positionWasHidden_ = false;
     bool allHidden_ = false;
+    // The next-layer key shows one layer for now without switching the others
+    // off: -1 = every enabled layer, else the one on screen.
+    int solo_ = -1;
+    bool hotkeyWarned_ = false;     // told once, in the tray, that a key is taken
     bool trayAdded_ = false;
     bool hotkeyOk_ = true;          // false while another program owns the combination
     bool cycleOk_ = true;           // the same, for the next-layer key

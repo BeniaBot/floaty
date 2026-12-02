@@ -37,6 +37,10 @@ const UINT kCheckEveryMs = 6 * 60 * 60 * 1000;
 // Usage statistics: how long each layer has been on screen, counted every few
 // seconds and saved every few minutes (and on every save and on exit).
 const UINT_PTR kUsageTimer = 2;
+// A combination another program held at start-up is tried again this often,
+// so the key starts working once that program lets go of it.
+const UINT_PTR kHotkeyRetryTimer = 3;
+const UINT kHotkeyRetryMs = 30 * 1000;
 const UINT kUsageEveryMs = 15 * 1000;
 const int kUsageSaveEveryTicks = 20;   // 20 × 15 s = 5 minutes
 
@@ -337,6 +341,7 @@ int App::Run() {
 // --- overlays --------------------------------------------------------------
 
 void App::RebuildOverlays() {
+    solo_ = -1;  // layers were added, removed or moved: back to all of them
     overlays_.clear();
     overlays_.reserve(layers_.size());
     for (size_t i = 0; i < layers_.size(); ++i) {
@@ -369,7 +374,7 @@ void App::RebuildOverlays() {
                     }
                     ShowManager();
                 }}));
-        overlays_.back()->SetHiddenByHotkey(allHidden_);
+        overlays_.back()->SetHiddenByHotkey(allHidden_ || (solo_ >= 0 && (int)i != solo_));
     }
     if (positionIndex_ >= 0 && positionIndex_ < (int)overlays_.size())
         overlays_[positionIndex_]->SetPositionMode(true);
@@ -417,6 +422,7 @@ void App::OnTimerChanged(int index, const Layer& t, bool save) {
 void App::SyncOverlay(int index) {
     if (index < 0 || index >= (int)overlays_.size()) return;
     overlays_[index]->Update(layers_[index]);
+    if (solo_ >= 0) ApplyHidden();  // the one layer shown may have been switched off
 }
 
 void App::AccountUsage() {
@@ -427,14 +433,25 @@ void App::AccountUsage() {
     const double dt = (now - lastUsageTick_) / 1000.0;
     lastUsageTick_ = now;
     if (dt <= 0 || allHidden_) return;
-    for (auto& l : layers_)
+    for (int i = 0; i < (int)layers_.size(); ++i) {
+        Layer& l = layers_[i];
+        if (solo_ >= 0 && i != solo_) continue;
         if (l.enabled && !l.image.empty()) l.usageSeconds += dt;
+    }
+}
+
+void App::ApplyHidden() {
+    // A single layer shown by the next-layer key that is gone or switched off
+    // ends that view.
+    if (solo_ >= (int)layers_.size() || (solo_ >= 0 && !layers_[solo_].enabled)) solo_ = -1;
+    for (int i = 0; i < (int)overlays_.size(); ++i)
+        overlays_[i]->SetHiddenByHotkey(allHidden_ || (solo_ >= 0 && i != solo_));
 }
 
 void App::SetAllHidden(bool hidden) {
     AccountUsage();
     allHidden_ = hidden;
-    for (auto& o : overlays_) o->SetHiddenByHotkey(hidden);
+    ApplyHidden();
     UpdateTrayIcon();
 
     js::Object m;
@@ -1103,7 +1120,7 @@ void App::ShowTrayMenu() {
     DestroyMenu(menu);
 }
 
-void App::RegisterHotkey() {
+void App::RegisterHotkey(bool announce) {
     // MOD_NOREPEAT: holding the keys down toggles once, not on every repeat.
     UnregisterHotKey(hidden_, kHotkeyId);
     hotkeyOk_ = RegisterHotKey(hidden_, kHotkeyId, settings_.hotkeyMods | MOD_NOREPEAT,
@@ -1113,7 +1130,15 @@ void App::RegisterHotkey() {
                RegisterHotKey(hidden_, kCycleHotkeyId, settings_.cycleMods | MOD_NOREPEAT,
                               settings_.cycleVk) != FALSE;
     // Another program already owns a combination. Not fatal: everything else
-    // still works, so say so once instead of refusing to start.
+    // still works. Try again every half minute until it is free, and say so
+    // once: in the page, and in the tray, since at start-up with Windows the
+    // window is closed and the page would be the only place it showed.
+    if (hotkeyOk_ && cycleOk_)
+        KillTimer(hidden_, kHotkeyRetryTimer);
+    else
+        SetTimer(hidden_, kHotkeyRetryTimer, kHotkeyRetryMs, nullptr);
+    SendSettings();
+    if (!announce) return;
     for (const auto& [ok, label] : {std::pair{hotkeyOk_, HotkeyLabel(settings_)},
                                     std::pair{cycleOk_, HotkeyLabel(settings_.cycleMods, settings_.cycleVk)}}) {
         if (ok) continue;
@@ -1122,7 +1147,26 @@ void App::RegisterHotkey() {
         m["text"] = "צירוף המקשים " + label + " תפוס על ידי תוכנה אחרת";
         m["warn"] = true;
         Send(js::Value(std::move(m)).dump());
+        if (!hotkeyWarned_ && !(manager_ && manager_->IsVisible())) {
+            hotkeyWarned_ = true;
+            TrayBalloon(L"Floaty",
+                        L"צירוף המקשים " + ToWide(label) +
+                            L" תפוס כרגע על ידי תוכנה אחרת. Floaty ינסה שוב, ואפשר לבחור צירוף אחר בהגדרות.");
+        }
     }
+}
+
+void App::TrayBalloon(const std::wstring& title, const std::wstring& text) {
+    if (!trayAdded_) return;
+    NOTIFYICONDATAW nid{};
+    nid.cbSize = sizeof(nid);
+    nid.hWnd = hidden_;
+    nid.uID = 1;
+    nid.uFlags = NIF_INFO;
+    nid.dwInfoFlags = NIIF_WARNING;
+    wcsncpy_s(nid.szInfoTitle, title.c_str(), _TRUNCATE);
+    wcsncpy_s(nid.szInfo, text.c_str(), _TRUNCATE);
+    Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
 void App::SetHotkey(bool cycle, unsigned mods, unsigned vk) {
@@ -1259,33 +1303,26 @@ void App::UndoReset() {
 
 void App::ShowNextLayer() {
     AccountUsage();
-    // Only layers with a picture take part; a layer without one would show
+    // A view, not a change: the other layers are hidden for now, not switched
+    // off. They used to be switched off (and saved), and then the show/hide
+    // key, and even a restart, brought back only the one layer.
+    // Only enabled layers with a picture take part; one without would show
     // nothing, which looks like the key did not work.
     std::vector<int> pics;
     for (int i = 0; i < (int)layers_.size(); ++i)
-        if (!layers_[i].image.empty()) pics.push_back(i);
+        if (layers_[i].enabled && !layers_[i].image.empty()) pics.push_back(i);
     if (pics.empty()) return;
 
-    // From exactly one shown layer, move to the next; from any other state
-    // (none shown, several shown), start at the first.
-    int shown = -1, count = 0;
-    for (int i : pics)
-        if (layers_[i].enabled) { shown = i; ++count; }
     int next = pics.front();
-    if (count == 1) {
-        const auto it = std::find(pics.begin(), pics.end(), shown);
-        next = (it + 1 == pics.end()) ? pics.front() : *(it + 1);
+    const auto it = std::find(pics.begin(), pics.end(), solo_);
+    if (solo_ >= 0 && it != pics.end()) next = (it + 1 == pics.end()) ? pics.front() : *(it + 1);
+    solo_ = next;
+    if (allHidden_) {
+        SetAllHidden(false);  // applies the single layer too
+    } else {
+        ApplyHidden();
+        UpdateTrayIcon();
     }
-
-    for (int i = 0; i < (int)layers_.size(); ++i) {
-        const bool want = i == next;
-        if (layers_[i].enabled == want) continue;
-        layers_[i].enabled = want;
-        SyncOverlay(i);
-    }
-    if (allHidden_) SetAllHidden(false);
-    SendLayers(selected_);
-    SaveConfig(settings_, layers_);
 }
 
 // --- updates ---------------------------------------------------------------
@@ -1450,6 +1487,10 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
                 StartUpdateCheck(false, settings_.autoUpdate);
                 return 0;
             }
+            if (wp == kHotkeyRetryTimer) {
+                RegisterHotkey(false);
+                return 0;
+            }
             if (wp == kUsageTimer) {
                 AccountUsage();
                 // A running kiosk timer is saved every tick (15 s), as the
@@ -1466,8 +1507,19 @@ LRESULT App::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             break;
 
         case WM_HOTKEY:
-            if (wp == kHotkeyId) SetAllHidden(!allHidden_);
-            else if (wp == kCycleHotkeyId) ShowNextLayer();
+            if (wp == kHotkeyId) {
+                // After the next-layer key, this key brings every layer back
+                // (that is what "show" means to the user), then toggles as usual.
+                if (solo_ >= 0) {
+                    AccountUsage();
+                    solo_ = -1;
+                    SetAllHidden(false);
+                } else {
+                    SetAllHidden(!allHidden_);
+                }
+            } else if (wp == kCycleHotkeyId) {
+                ShowNextLayer();
+            }
             return 0;
 
         case WM_DISPLAYCHANGE: {
