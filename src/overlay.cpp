@@ -221,14 +221,15 @@ namespace {
 // picture's proportions). more: offered under "more stickers", in a picker of
 // its own, rather than as a tile of its own next to the file button.
 // offX/offY: its usual place, from the bottom-left corner, in percent.
-struct StickerDef { const wchar_t* name; int id; int width; bool more; double offX, offY; };
+// opacity: 0..255, what a layer gets with it unless its opacity was changed.
+struct StickerDef { const wchar_t* name; int id; int width; bool more; double offX, offY; int opacity; };
 const StickerDef kStickers[] = {
-    {L"out-net", IDR_STICKER_OUTNET, 170, false, 0.0, 5.0},
-    {L"wifree", IDR_STICKER_WIFREE, 200, false, 0.0, 5.0},
-    {L"netiv", IDR_STICKER_NETIV, 200, true, 1.0, 6.5},
-    {L"videoff-logo", IDR_STICKER_VIDEOFF_LOGO, 220, true, 0.0, 5.0},
-    {L"videoff", IDR_STICKER_VIDEOFF, 270, true, 0.0, 5.0},
-    {L"הסינון הסופי", IDR_STICKER_HASINUN, 200, true, 0.0, 5.0},
+    {L"out-net", IDR_STICKER_OUTNET, 170, false, -0.4, 5.0, 255},
+    {L"wifree", IDR_STICKER_WIFREE, 200, false, 0.0, 7.0, 217},
+    {L"netiv", IDR_STICKER_NETIV, 200, true, 1.0, 6.5, 255},
+    {L"videoff-logo", IDR_STICKER_VIDEOFF_LOGO, 220, true, 0.0, 5.0, 255},
+    {L"videoff", IDR_STICKER_VIDEOFF, 270, true, 0.0, 5.0, 255},
+    {L"הסינון הסופי", IDR_STICKER_HASINUN, 200, true, 0.0, 5.0, 255},
 };
 const wchar_t kStickerPrefix[] = L"sticker:";
 }  // namespace
@@ -255,6 +256,14 @@ bool StickerDefaultPlace(const std::wstring& image, double& offX, double& offY) 
             return true;
         }
     return false;
+}
+
+int StickerDefaultOpacity(const std::wstring& image) {
+    if (!IsStickerPath(image)) return 255;
+    const std::wstring name = image.substr(wcslen(kStickerPrefix));
+    for (const auto& s : kStickers)
+        if (name == s.name) return s.opacity;
+    return 255;
 }
 
 int StickerDefaultWidth(const std::wstring& image) {

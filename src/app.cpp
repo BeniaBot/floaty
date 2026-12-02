@@ -729,6 +729,7 @@ void App::OnUiMessage(const std::string& json) {
         Layer& l = layers_[i];
         if (!IsTimerImage(l.image)) {
             const bool hadPicture = !l.image.empty();
+            if (l.opacity == StickerDefaultOpacity(l.image)) l.opacity = 255;  // a sticker's see-through default is not the timer's
             l.image = kTimerImage;
             l.timerStart = kTimerDefaultStart;
             l.timerRemaining = kTimerDefaultStart;
@@ -975,7 +976,12 @@ void App::SetLayerImage(int index, const std::wstring& image) {
         (IsTimerImage(l.image) && l.anchorH == ANCHOR_LEFT && l.anchorV == ANCHOR_TOP &&
          std::fabs(l.offsetX - kTimerDefaultOffset) < 0.05 &&
          std::fabs(l.offsetY - kTimerDefaultOffset) < 0.05);
+    // Opacity the same way: a layer still at the previous picture's default
+    // opacity takes the new one's (a sticker can come a little see-through).
+    const int prevOpacity = StickerDefaultOpacity(l.image);
+    const bool atDefaultOpacity = l.opacity == prevOpacity;
     l.image = image;
+    if (atDefaultOpacity) l.opacity = StickerDefaultOpacity(image);
 
     // Fit the box to the new image's aspect ratio, keeping the current width.
     int iw = 0, ih = 0;
